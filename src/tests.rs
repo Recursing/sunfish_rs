@@ -218,6 +218,13 @@ fn puzzles() {
             "2kr3r/pp2nppp/4p3/2p1Nq2/P7/2P5/1PnB1PPP/R2QR1K1 w - - 1 19",
             "g2g4",
         ),
+        // Block the bishop's route to e4. https://lichess.org/Bt3y0wMs#66
+        (
+            "7k/pbNp1R1p/1p1P4/5p1p/P1P5/7P/1r4r1/K2R4 w - - 0 34",
+            "c7d5",
+        ),
+        // Stay in front of the passed pawn. https://lichess.org/r3HDmHAu#90
+        ("8/4R3/4p2p/8/4k1P1/4p2P/5rP1/5K2 w - - 5 46", "f1e1"),
     ];
     for (fen, expected) in cases {
         solve(fen, expected);
