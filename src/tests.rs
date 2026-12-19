@@ -282,6 +282,12 @@ fn avoid_stalemate_when_winning() {
     let (best, score) = search(&board, &[], Duration::MAX, 5).unwrap();
     assert_ne!(best.to_string(), "f7f8q");
     assert!(score > MATE_THRESHOLD);
+
+    // In a match against the original engine, treating this rook as a queen
+    // hid Black's only legal reply.
+    let (board, history) = load("fen 5r2/4P2k/8/6K1/8/8/8/6R1 w - - 0 112 moves e7f8r");
+    let (reply, _) = search(&board, &history, Duration::MAX, 2).unwrap();
+    assert_eq!(reply.to_string(), "h7g7");
 }
 
 #[test]

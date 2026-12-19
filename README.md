@@ -37,6 +37,9 @@ players' clocks and increments. Pondering and asynchronous stop are unsupported.
    captures, promotions and all replies to check.
 3. [UCI](src/uci.rs) reconstructs the game, budgets time and prints the chosen move.
 
+The evaluation weights are rounded estimates from fitting positions in the
+bot's games to Stockfish scores. Sunfish needs no other engine to play.
+
 Search starts at one ply and keeps the answer from each completed depth.
 The previous best move gets tried first next time. The table stores only
 move suggestions, so every move still has to appear in the legal list.

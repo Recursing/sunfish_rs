@@ -22,7 +22,7 @@ fn side(board: &Board, color: Color, endgame: bool) -> i32 {
     for piece in Piece::ALL {
         let squares = board.colored_pieces(color, piece);
         if piece == Bishop && squares.len() >= 2 {
-            score += 30;
+            score += 55;
         }
         for square in squares {
             let rank = square.rank().relative_to(color) as i32;
@@ -30,13 +30,13 @@ fn side(board: &Board, color: Color, endgame: bool) -> i32 {
             // Zero in a corner, six on any of the four central squares.
             let center = file.min(7 - file) + rank.min(7 - rank);
             score += match piece {
-                Pawn => 100 + [0, 0, 5, 15, 25, 45, 80, 0][rank as usize] + 3 * center,
-                Knight => 270 + 12 * center,
-                Bishop => 280 + 8 * (get_bishop_moves(square, occupied) & targets).len() as i32,
-                Rook => 490 + 4 * (get_rook_moves(square, occupied) & targets).len() as i32,
-                Queen => 940 + 2 * center,
-                King if endgame => 12 * center,
-                King => -15 * center - 10 * rank,
+                Pawn => 100 + [0, 0, 0, 10, 20, 45, 125, 0][rank as usize],
+                Knight => 295 + 15 * center,
+                Bishop => 295 + 9 * (get_bishop_moves(square, occupied) & targets).len() as i32,
+                Rook => 510 + 7 * (get_rook_moves(square, occupied) & targets).len() as i32,
+                Queen => 980 + 7 * center,
+                King if endgame => 8 * center,
+                King => -30 * center - 12 * rank,
             };
         }
     }
