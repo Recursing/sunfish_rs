@@ -6,8 +6,5 @@ edition = "2024"
 rust-version = "1.97"
 license = "GPL-3.0-only"
 
-[dependencies]
-cozy-chess = "0.3.4"
-
 [profile.test]
 opt-level = 3

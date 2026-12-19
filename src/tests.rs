@@ -1,8 +1,8 @@
+use crate::board::{Board, Color, Piece, Square};
 use crate::{
     search::{MATE_THRESHOLD, search},
     uci::{limits, position},
 };
-use cozy_chess::{Board, Color, util::display_uci_move};
 use std::time::Duration;
 
 #[test]
@@ -92,16 +92,11 @@ fn legal_moves() {
         ),
     ];
     for (fen, expected) in cases {
-        let board: Board = fen.parse().unwrap();
-        let mut moves = Vec::new();
-        board.generate_moves(|group| {
-            moves.extend(
-                group
-                    .into_iter()
-                    .map(|next| display_uci_move(&board, next).to_string()),
-            );
-            false
-        });
+        let board: Board = Board::from_fen(fen).unwrap();
+        let mut moves: Vec<_> = board
+            .legal_moves()
+            .map(|(next, _)| next.to_string())
+            .collect();
         moves.sort();
         assert_eq!(moves.join(" "), expected, "{fen}");
     }
@@ -112,21 +107,17 @@ fn sicilian() {
     let moves = "startpos moves e2e4 c7c5 g1f3 b8c6 d2d4 c5d4 f3d4 c6d4 d1d4 e7e6 b1c3 a7a6 c1e3";
     let (board, history) = load(moves);
     assert_eq!(
-        board.to_string(),
-        "r1bqkbnr/1p1p1ppp/p3p3/8/3QP3/2N1B3/PPP2PPP/R3KB1R b KQkq - 1 7"
+        board,
+        Board::from_fen("r1bqkbnr/1p1p1ppp/p3p3/8/3QP3/2N1B3/PPP2PPP/R3KB1R b KQkq - 1 7").unwrap()
     );
     assert_eq!(history.len(), 13);
     assert_eq!(history[0], Board::default());
 }
 
 fn solve(fen: &str, expected: &str) -> i32 {
-    let board: Board = fen.parse().unwrap();
+    let board: Board = Board::from_fen(fen).unwrap();
     let (best, score) = search(&board, &[], Duration::MAX, 8).unwrap();
-    assert_eq!(
-        display_uci_move(&board, best).to_string(),
-        expected,
-        "{fen}"
-    );
+    assert_eq!(best.to_string(), expected, "{fen}");
     score
 }
 
@@ -233,7 +224,7 @@ fn puzzles() {
 
 #[test]
 fn forced_mate_still_returns_a_legal_move() {
-    let board = "8/8/8/8/2k1b3/6KP/6r1/R4q2 w - - 1 54".parse().unwrap();
+    let board = Board::from_fen("8/8/8/8/2k1b3/6KP/6r1/R4q2 w - - 1 54").unwrap();
     let (best, _) = search(&board, &[], Duration::MAX, 4).unwrap();
     assert_eq!(best.to_string(), "g3h4");
 }
@@ -257,10 +248,10 @@ fn castling_and_moving_a_shield_pawn_commute() {
 fn knight_promotion_checks_the_king() {
     // https://lichess.org/KrP6ggyg#110
     let (board, _) = load("fen 8/p3R3/7p/5p2/P2k4/2n3PP/2K1p1P1/1r6 b - - 1 55 moves e2e1n");
-    assert!(!board.checkers().is_empty());
+    assert!(board.in_check(board.turn));
     assert_eq!(
-        board.piece_on(cozy_chess::Square::E1),
-        Some(cozy_chess::Piece::Knight)
+        board.at(Square { file: 4, rank: 0 }),
+        Some((Color::Black, Piece::Knight))
     );
     let (best, _) = search(&board, &[], Duration::MAX, 3).unwrap();
     assert!(matches!(best.to_string().as_str(), "c2d2" | "e7e1"));
@@ -278,7 +269,7 @@ fn repetition_needs_three_occurrences() {
 #[test]
 fn avoid_stalemate_when_winning() {
     // https://lichess.org/9jfVqjNo#124. Both Rg3 and f8=R win. An immediate f8=Q draws.
-    let board = "8/5P1k/8/8/p5R1/P6P/8/4K3 w - - 1 63".parse().unwrap();
+    let board = Board::from_fen("8/5P1k/8/8/p5R1/P6P/8/4K3 w - - 1 63").unwrap();
     let (best, score) = search(&board, &[], Duration::MAX, 5).unwrap();
     assert_ne!(best.to_string(), "f7f8q");
     assert!(score > MATE_THRESHOLD);
@@ -299,7 +290,7 @@ fn terminal_positions_have_no_move() {
         "7k/8/6K1/8/8/8/8/N7 w - - 0 1",
         "7k/8/6K1/8/8/8/8/2B3b1 w - - 0 1",
     ] {
-        let board = fen.parse().unwrap();
+        let board = Board::from_fen(fen).unwrap();
         assert_eq!(search(&board, &[], Duration::MAX, 3), None, "{fen}");
     }
 }
@@ -316,4 +307,92 @@ fn clocks_use_the_side_to_move_and_respect_short_deadlines() {
     );
     assert!(position(&["startpos", "moves", "e2e5"]).is_none());
     assert!(position(&["fen", "bad"]).is_none());
+}
+
+#[test]
+fn count_legal_move_sequences() {
+    fn perft(board: &Board, depth: u8) -> u64 {
+        if depth == 0 {
+            return 1;
+        }
+        board
+            .legal_moves()
+            .map(|(_, child)| perft(&child, depth - 1))
+            .sum()
+    }
+
+    // Standard perft positions. Counts checked independently with Stockfish 19.
+    assert_eq!(perft(&Board::default(), 5), 4_865_609);
+    for (fen, depth, expected) in [
+        (
+            "r3k2r/p1ppqpb1/bn2pnp1/3PN3/1p2P3/2N2Q1p/PPPBBPPP/R3K2R w KQkq - 0 1",
+            4,
+            4_085_603,
+        ),
+        ("8/2p5/3p4/KP5r/1R3p1k/8/4P1P1/8 w - - 0 1", 5, 674_624),
+        (
+            "r3k2r/Pppp1ppp/1b3nbN/nP6/BBP1P3/q4N2/Pp1P2PP/R2Q1RK1 w kq - 0 1",
+            4,
+            422_333,
+        ),
+        (
+            "rnbq1k1r/pp1Pbppp/2p5/8/2B5/8/PPP1NnPP/RNBQK2R w KQ - 1 8",
+            4,
+            2_103_487,
+        ),
+        (
+            "r4rk1/1pp1qppp/p1np1n2/2b1p1B1/2B1P1b1/P1NP1N2/1PP1QPPP/R4RK1 w - - 0 10",
+            4,
+            3_894_594,
+        ),
+    ] {
+        assert_eq!(
+            perft(&Board::from_fen(fen).unwrap(), depth),
+            expected,
+            "{fen}"
+        );
+    }
+}
+
+#[test]
+fn en_passant_must_leave_the_king_safe() {
+    // Removing both pawns would expose the king on h5 to the rook on a5.
+    let pinned = "7k/8/8/r4pPK/8/8/8/8 w - f6 0 2";
+    let safe = "7k/8/8/5pPK/8/8/r7/8 w - f6 0 2";
+    for (fen, legal) in [(pinned, false), (safe, true)] {
+        let board = Board::from_fen(fen).unwrap();
+        let without_target = Board::from_fen(&fen.replace("f6", "-")).unwrap();
+        let can_capture = board
+            .legal_moves()
+            .any(|(next, _)| next.to_string() == "g5f6");
+        assert_eq!(can_capture, legal);
+        assert_eq!(board.same_position(&without_target), !legal);
+    }
+}
+
+#[test]
+fn castling_needs_a_safe_path_and_original_rook() {
+    let through_check = "fen k4r2/8/8/8/8/8/8/4K2R w K - 0 1 moves e1g1";
+    assert!(position(&through_check.split_whitespace().collect::<Vec<_>>()).is_none());
+
+    let (board, _) = load("fen r3k2r/8/8/8/8/8/8/R3K2R w KQkq - 0 1 moves a1a8");
+    assert_eq!(
+        board,
+        Board::from_fen("R3k2r/8/8/8/8/8/8/4K2R b Kk - 0 1").unwrap()
+    );
+}
+
+#[test]
+fn reject_invalid_positions() {
+    for fen in [
+        "8/8/8/8/8/8/8/8 w - - 0 1",
+        "k7/8/8/8/8/8/8/4K2K w - - 0 1",
+        "k7/8/8/8/8/8/8/4K3 w K - 0 1",
+        "k7/8/8/8/8/8/8/4K3 w - f6 0 1",
+        "k7/8/8/8/8/8/8/4K2P w - - 0 1",
+        "k7/8/8/8/8/8/8/4K4 w - - 0 1",
+        "k7/8/8/8/8/8/8/4K3 w - - 0 1 extra",
+    ] {
+        assert!(Board::from_fen(fen).is_none(), "{fen}");
+    }
 }
