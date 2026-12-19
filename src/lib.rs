@@ -1,6 +1,6 @@
-pub mod board;
-pub mod pieces;
+mod eval;
 pub mod search;
-pub mod tests;
 pub mod uci;
-pub mod ui;
+
+#[cfg(test)]
+mod tests;
