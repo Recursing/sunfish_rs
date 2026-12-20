@@ -50,42 +50,28 @@ pub fn search(
 }
 
 fn drawn(board: &Board, history: &[Board]) -> bool {
-    if board.halfmoves >= 100 || insufficient_material(board) {
+    // Repetition can only reach back to the last pawn move or capture.
+    let recent = history.iter().rev().take(board.halfmoves as usize);
+    let repetitions = recent.filter(|old| board.same_position(old)).count();
+    if board.halfmoves >= 100 || repetitions >= 2 {
         return true;
     }
-    // A pawn move or capture makes every earlier position unreachable.
-    let recent = history.iter().rev().take(board.halfmoves as usize);
-    recent
-        .filter(|previous| board.same_position(previous))
-        .nth(1)
-        .is_some()
-}
 
-fn insufficient_material(board: &Board) -> bool {
-    use Piece::*;
+    // Only kings, one minor piece, or bishops all on the same square color.
     let mut knights = 0;
     let mut bishops = [false; 2];
     for (square, _, piece) in board.pieces() {
         match piece {
-            King => {}
-            Bishop => bishops[((square.file + square.rank) % 2) as usize] = true,
-            Knight => knights += 1,
+            Piece::King => {}
+            Piece::Bishop => bishops[((square.file + square.rank) % 2) as usize] = true,
+            Piece::Knight => knights += 1,
             _ => return false,
         }
     }
-    knights + bishops.iter().filter(|&&present| present).count() <= 1
+    knights + bishops.into_iter().filter(|&seen| seen).count() <= 1
 }
 
 impl Search {
-    // A collision only changes move ordering. We never reuse a score or
-    // play a hint without first finding it among the legal moves.
-    fn slot(&self, board: &Board) -> usize {
-        let mut key = DefaultHasher::new();
-        board.squares.hash(&mut key);
-        board.turn.hash(&mut key);
-        key.finish() as usize % self.hints.len()
-    }
-
     // Alpha is our best alternative. Beta is the score at which the opponent
     // would choose a different line. Negating the window swaps their roles.
     fn negamax(
@@ -100,13 +86,13 @@ impl Search {
         if self.nodes % 512 == 1 && self.start.elapsed() >= self.time {
             return None;
         }
-        let in_check = board.in_check(board.turn);
-        // In quiescence we can stop at the current score, unless we're in check.
+        let checked = board.in_check(board.turn);
         let mut gap = None;
-        if depth <= 0 && !in_check {
+        if depth <= 0 && !checked {
+            // In quiescence we may keep our static score instead of capturing.
             let score = evaluate(board);
             alpha = alpha.max(score);
-            // Even a stalemate would suffice. Otherwise check for one below.
+            // Even a draw would suffice. Otherwise we must rule out stalemate.
             if alpha >= beta && beta <= 0 {
                 return Some(beta);
             }
@@ -114,33 +100,38 @@ impl Search {
         }
         let candidates = board.candidates(alpha >= beta);
         if !candidates.iter().any(|&next| board.after(next).is_some()) {
-            return Some(if in_check { -MATE + ply } else { 0 });
+            return Some(if checked { -MATE + ply } else { 0 });
         }
         if drawn(board, &self.history) {
             return Some(0);
         }
-
         if alpha >= beta {
             return Some(alpha);
         }
 
-        // Near the horizon a quiet move is unlikely to gain a pawn per ply.
-        let skip_quiet =
-            !in_check && (1..=3).contains(&depth) && evaluate(board) + 90 * depth <= alpha;
-        // The short tactical search rarely revisits a position.
-        let slot = (depth > 0).then(|| self.slot(board));
+        // A collision can only change the order. The hinted move still has to be legal.
+        let slot = (depth > 0).then(|| {
+            let mut key = DefaultHasher::new();
+            board.squares.hash(&mut key);
+            board.turn.hash(&mut key);
+            key.finish() as usize % self.hints.len()
+        });
         let preferred = slot.and_then(|index| self.hints[index]);
         let moves = self.order(board, candidates, preferred, gap);
         let legal = moves.filter_map(|(next, quiet)| Some((next, board.after(next)?, quiet)));
+
+        // A quiet move is unlikely to gain a pawn for every remaining ply.
+        let skip_quiet =
+            !checked && (1..=3).contains(&depth) && evaluate(board) + 90 * depth <= alpha;
         let mut best_move = None;
         self.history.push(*board);
         for (index, (next, child, quiet)) in legal.enumerate() {
-            let reduce = depth >= 2 && index >= 3 && !in_check;
-            if index > 0 && quiet && (skip_quiet || reduce) && !child.in_check(child.turn) {
+            let late = !checked && depth >= 2 && index >= 3;
+            if index > 0 && quiet && (late || skip_quiet) && !child.in_check(child.turn) {
                 if skip_quiet {
                     continue;
                 }
-                // Give late moves a shorter trial. Search promising ones again at full depth.
+                // Late quiet moves get a cheaper trial before the full search.
                 let reduction = if index >= 8 && depth >= 4 { 2 } else { 1 };
                 let trial_depth = depth - 1 - reduction;
                 let trial = -self.negamax(&child, trial_depth, ply + 1, -alpha - 1, -alpha)?;
@@ -153,25 +144,28 @@ impl Search {
                 continue;
             }
             alpha = score;
-            best_move = Some(next);
             if ply == 0 {
                 self.best = (next, score);
             }
+            best_move = Some(next);
             if alpha >= beta {
                 if quiet && depth > 0 {
-                    // Give more credit to moves that saved deeper searches.
+                    // Give more credit for cutting off deeper searches.
                     self.cutoffs[next.from.index()][next.to.index()] += (depth * depth) as u32;
                 }
                 break;
             }
         }
         self.history.pop();
+        // Store the hint last so a child cannot overwrite our next pass's first move.
         if let (Some(slot), Some(best)) = (slot, best_move) {
             self.hints[slot] = Some(best);
         }
         Some(alpha)
     }
 
+    // Try the previous best move, then promotions, then valuable victims
+    // taken by cheap attackers. Favor quiet moves that caused earlier cutoffs.
     fn order(
         &self,
         board: &Board,
@@ -182,12 +176,13 @@ impl Search {
         let mut moves = Vec::with_capacity(candidates.len());
         for next in candidates {
             let (_, attacker) = board.at(next.from).unwrap();
-            let mut victim = board.at(next.to).map(|(_, piece)| piece);
-            if attacker == Piece::Pawn && Some(next.to) == board.en_passant {
-                victim = Some(Piece::Pawn);
-            }
+            let victim = if attacker == Piece::Pawn && Some(next.to) == board.en_passant {
+                Some(Piece::Pawn)
+            } else {
+                board.at(next.to).map(|(_, piece)| piece)
+            };
             let quiet = victim.is_none() && next.promotion.is_none();
-            // In quiescence, can the capture close the gap? Allow for positional gains.
+            // Could the capture close the gap, allowing for positional gains?
             const GAIN: [i32; 6] = [180, 450, 450, 630, 1130, MATE];
             if let Some(needed) = gap
                 && next.promotion.is_none()
@@ -195,12 +190,9 @@ impl Search {
             {
                 continue;
             }
-            // Prefer the last iteration's move, promotions, then valuable
-            // victims taken by inexpensive attackers.
-            let exchange = victim.map(|piece| (piece, Reverse(attacker)));
-            // Quiet moves that refuted other lines tend to work here too.
             let history = self.cutoffs[next.from.index()][next.to.index()];
-            let priority = (Some(next) == preferred, next.promotion, exchange, history);
+            let capture = victim.map(|piece| (piece, Reverse(attacker)));
+            let priority = (Some(next) == preferred, next.promotion, capture, history);
             moves.push((Reverse(priority), next, quiet));
         }
         moves.sort_unstable_by_key(|&(priority, _, _)| priority);

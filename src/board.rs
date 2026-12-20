@@ -84,17 +84,8 @@ pub struct Board {
     pub(crate) halfmoves: u16,
 }
 
-// The four straight directions followed by the four diagonals.
-const RAYS: [(i8, i8); 8] = [
-    (1, 0),
-    (-1, 0),
-    (0, 1),
-    (0, -1),
-    (1, 1),
-    (-1, 1),
-    (1, -1),
-    (-1, -1),
-];
+const STRAIGHT: [(i8, i8); 4] = [(1, 0), (-1, 0), (0, 1), (0, -1)];
+const DIAGONAL: [(i8, i8); 4] = [(1, 1), (-1, 1), (1, -1), (-1, -1)];
 const JUMPS: [(i8, i8); 8] = [
     (1, 2),
     (2, 1),
@@ -124,70 +115,50 @@ impl Board {
         })
     }
 
-    // Look outwards from the king. Only the first piece on each ray can attack.
-    pub fn in_check(&self, defender: Color) -> bool {
-        let square = self.kings[defender as usize];
-        let enemy = defender.other();
-        for jump in JUMPS {
-            if square.step(jump).and_then(|to| self.at(to)) == Some((enemy, Knight)) {
-                return true;
-            }
-        }
-        for direction in RAYS {
-            let (across, up) = direction;
-            let diagonal = across != 0 && up != 0;
-            let mut from = square;
-            while let Some(to) = from.step(direction) {
-                if let Some((color, piece)) = self.at(to) {
-                    let adjacent = from == square;
-                    let attacks = match piece {
-                        Pawn => adjacent && diagonal && up == defender.forward(),
-                        Knight => false,
-                        Bishop => diagonal,
-                        Rook => !diagonal,
-                        Queen => true,
-                        King => adjacent,
-                    };
-                    if color == enemy && attacks {
-                        return true;
-                    }
-                    break;
-                }
-                from = to;
-            }
-        }
-        false
+    // Look out from the king as each kind of piece. If we see its enemy
+    // counterpart, it attacks us. A queen can attack as a rook or a bishop.
+    pub fn in_check(&self, side: Color) -> bool {
+        let king = self.kings[side as usize];
+        let sees = |piece| {
+            self.targets(king, side, piece).any(|(_, enemy)| {
+                enemy == Some(piece) || enemy == Some(Queen) && matches!(piece, Bishop | Rook)
+            })
+        };
+        let enemy = self.kings[side.other() as usize];
+        let adjacent = king.file.abs_diff(enemy.file) <= 1 && king.rank.abs_diff(enemy.rank) <= 1;
+        adjacent || sees(Knight) || sees(Pawn) || sees(Bishop) || sees(Rook)
     }
 
-    // Shared by move generation and the mobility bonus in evaluation.
+    // A piece can reach empty squares and the first enemy along each direction.
+    // For pawns these are the diagonals on which they can capture.
     pub(crate) fn targets(
         &self,
         from: Square,
         color: Color,
         piece: Piece,
-        mut visit: impl FnMut(Square),
-    ) {
+    ) -> impl Iterator<Item = (Square, Option<Piece>)> {
         let directions: &[_] = match piece {
             Knight => &JUMPS,
-            Bishop => &RAYS[4..],
-            Rook => &RAYS[..4],
-            Queen | King => &RAYS,
-            Pawn => unreachable!("pawns move and capture differently"),
+            Bishop => &DIAGONAL,
+            Rook => &STRAIGHT,
+            Queen | King => [STRAIGHT, DIAGONAL].as_flattened(),
+            Pawn if color == White => &[(-1, 1), (1, 1)],
+            Pawn => &[(-1, -1), (1, -1)],
         };
-        for &direction in directions {
-            let mut current = from;
-            while let Some(to) = current.step(direction) {
+
+        let sliding = matches!(piece, Bishop | Rook | Queen);
+        directions.iter().flat_map(move |&direction| {
+            let mut current = Some(from);
+            std::iter::from_fn(move || {
+                let to = current?.step(direction)?;
                 let target = self.at(to);
-                if target.is_some_and(|(owner, _)| owner == color) {
-                    break;
+                current = (sliding && target.is_none()).then_some(to);
+                match target {
+                    Some((owner, _)) if owner == color => None,
+                    _ => Some((to, target.map(|(_, piece)| piece))),
                 }
-                visit(to);
-                if target.is_some() || matches!(piece, Knight | King) {
-                    break;
-                }
-                current = to;
-            }
-        }
+            })
+        })
     }
 
     fn pawn_moves(&self, from: Square, moves: &mut Vec<Move>) {
@@ -214,32 +185,24 @@ impl Board {
                 push(two);
             }
         }
-        for across in [-1, 1] {
-            if let Some(to) = from.step((across, forward))
-                && (self.at(to).is_some_and(|(side, _)| side != self.turn)
-                    || Some(to) == self.en_passant)
-            {
+        for (to, enemy) in self.targets(from, self.turn, Pawn) {
+            if enemy.is_some() || self.en_passant == Some(to) {
                 push(to);
             }
         }
     }
 
     fn castles(&self, king: Square, moves: &mut Vec<Move>) {
-        // Check the start and the first step here. The usual move test covers the destination.
-        for (side, direction) in [(0, -1), (1, 1)] {
-            if !self.castling[self.turn as usize][side] {
-                continue;
-            }
-            let rank = king.rank;
-            let through = king.step((direction, 0)).unwrap();
-            let to = through.step((direction, 0)).unwrap();
-            if self.at(through).is_none()
-                && self.at(to).is_none()
-                && (side == 1 || self.at(Square { file: 1, rank }).is_none())
+        let home = &self.squares[king.rank as usize];
+        let step = |file| Move::new(king, Square { file, ..king });
+        // Only the king needs a safe path. The usual move test covers its destination.
+        for (side, path, through, to) in [(0, 1..4, 3, 2), (1, 5..7, 5, 6)] {
+            if self.castling[self.turn as usize][side]
+                && home[path].iter().all(Option::is_none)
                 && !self.in_check(self.turn)
-                && self.after(Move::new(king, through)).is_some()
+                && self.after(step(through)).is_some()
             {
-                moves.push(Move::new(king, to));
+                moves.push(step(to));
             }
         }
     }
@@ -253,7 +216,9 @@ impl Board {
             if piece == Pawn {
                 self.pawn_moves(from, &mut moves);
             } else {
-                self.targets(from, color, piece, |to| moves.push(Move::new(from, to)));
+                for (to, _) in self.targets(from, color, piece) {
+                    moves.push(Move::new(from, to));
+                }
                 if piece == King {
                     self.castles(from, &mut moves);
                 }
@@ -267,7 +232,7 @@ impl Board {
     }
 
     // Apply a candidate on a copy. Pins, discovered checks and en passant
-    // all obey the same rule: the moving side's king must be safe afterwards.
+    // all require the moving side's king to be safe afterwards.
     pub(crate) fn after(&self, next: Move) -> Option<Self> {
         let (from, to) = (next.from, next.to);
         let (color, piece) = self.at(from)?;
@@ -313,9 +278,9 @@ impl Board {
     // En passant only distinguishes positions when a legal capture exists.
     pub(crate) fn same_position(&self, other: &Self) -> bool {
         let effective_target = |board: &Board| {
-            board.en_passant.filter(|&target| {
+            board.en_passant.filter(|&to| {
                 board.legal_moves().any(|(next, _)| {
-                    next.to == target && board.at(next.from) == Some((board.turn, Pawn))
+                    next.to == to && board.at(next.from) == Some((board.turn, Pawn))
                 })
             })
         };

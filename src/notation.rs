@@ -41,12 +41,15 @@ impl Board {
         if layout.split('/').count() != 8 || number.parse::<u32>().ok()? == 0 {
             return None;
         }
-        for (rank, row) in layout.split('/').rev().enumerate() {
+        for (row, rank) in layout.split('/').rev().zip(0..) {
             let mut file = 0;
             for symbol in row.chars() {
                 let piece = match symbol.to_ascii_lowercase() {
                     '1'..='8' => {
-                        file += symbol.to_digit(10)? as usize;
+                        file += symbol.to_digit(10)? as i8;
+                        if file > 8 {
+                            return None;
+                        }
                         continue;
                     }
                     'p' if rank != 0 && rank != 7 => Pawn,
@@ -57,16 +60,9 @@ impl Board {
                     'k' => King,
                     _ => return None,
                 };
-                let color = if symbol.is_ascii_uppercase() {
-                    White
-                } else {
-                    Black
-                };
-                *squares[rank].get_mut(file)? = Some((color, piece));
-                let square = Square {
-                    file: file as i8,
-                    rank: rank as i8,
-                };
+                let color = if symbol.is_uppercase() { White } else { Black };
+                *squares[rank as usize].get_mut(file as usize)? = Some((color, piece));
+                let square = Square { file, rank };
                 if piece == King && kings[color as usize].replace(square).is_some() {
                     return None;
                 }

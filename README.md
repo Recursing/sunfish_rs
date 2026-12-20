@@ -32,28 +32,33 @@ players' clocks and increments. Pondering and asynchronous stop are unsupported.
 
 Start with [the board](src/board.rs). It's an 8×8 array indexed by rank and
 then file. Each square is empty or holds a color and a piece. The board stays
-the same way up for both players. White pawns move up one rank, black pawns
-move down one rank. `kings` stores the two king squares so `in_check`
-can look for attacks directly from the king's square.
+the same way up for both players. `kings` stores the two king squares so
+Sunfish can find either king without scanning the board.
 
 To see how a bishop moves, follow `candidates` into `targets`. From d4, step
 one square diagonally to e5, then f6, and so on. Stop at the edge or the first
-piece. Include that last square only if it holds an opponent. Kings and
-knights stop after one step.
+piece. Include that last square only if it holds an opponent.
 
-These are candidate moves. To find the legal ones, `after` plays each move on a
-copy and rejects it if our king is in check. This also handles pins. For example,
+`in_check` uses the same walk in reverse. Imagine a bishop on the king's
+square. If it can capture an enemy bishop or queen, the king is in check.
+This works for pawns too. From a white king on e4, look at the two squares
+a white pawn could attack, d5 and f5. A black pawn on either attacks e4.
+
+To find legal moves, `after` plays each candidate on a copy of the board and
+rejects it if our king is in check. This also handles pins. For example,
 if a bishop stands between its king and an enemy rook on the same file, moving
 the bishop exposes the king. To castle, the king must start out of check.
 Sunfish tests the first step and the full castling move with `after`.
 
 [Evaluation](src/eval.rs) adds up each side's material and positional bonuses.
-A knight likes the center. Bishops and rooks earn points for each square
-they can reach using the same walk as the move generator. A king likes
-the center too, but an enemy queen can make it dangerous. The penalty
-shrinks as pieces come off the board, so Sunfish tries to drive a lone
-king to the edge. The weights are rounded estimates from fitting positions
-in the bot's games to Stockfish scores.
+Pawns earn more as they advance. Knights and queens like the center. Bishops
+and rooks earn points for each square returned by `targets`. While both sides
+have a queen, kings prefer shelter near a corner on their own back rank.
+Once either side loses its last queen, kings prefer the center.
+
+A pawn is worth 100 points. The side to move gets 15 points for having the
+first chance to act. The weights are rounded estimates fitted to Stockfish
+scores for positions from the bot's games.
 
 [Search](src/search.rs) uses [alpha-beta pruning](https://chessprogramming.org/Alpha-Beta)
 with [iterative deepening](https://chessprogramming.org/Iterative_Deepening).
@@ -62,9 +67,11 @@ If one reply already makes a move worse than an alternative, the engine can
 skip the remaining replies.
 
 [Move ordering](https://chessprogramming.org/Move_Ordering) helps find those
-replies early. Sunfish tries the last best move first, then promotions and
-captures. The [history heuristic](https://chessprogramming.org/History_Heuristic)
-gives priority to quiet moves that cut other searches short.
+replies early. Sunfish keeps promising moves in a small hash table. If it
+finds a hint for this position, it tries that move first, subject to the
+usual legality check. Next come promotions and captures. The
+[history heuristic](https://chessprogramming.org/History_Heuristic) gives
+priority to quiet moves that cut other searches short.
 
 If time runs out mid-pass, Sunfish keeps the best move it has finished
 checking so far. The previous pass supplies a fallback.
