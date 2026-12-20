@@ -4,7 +4,6 @@ use crate::board::{Board, Piece::*};
 pub fn evaluate(board: &Board) -> i32 {
     let mut scores = [0; 2];
     let mut danger = [0; 2];
-    let mut bishops = [0; 2];
     for (square, color, piece) in board.pieces() {
         let side = color as usize;
         let mobility = || {
@@ -15,10 +14,7 @@ pub fn evaluate(board: &Board) -> i32 {
         scores[side] += match piece {
             Pawn => 100 + [0, 0, 0, 8, 20, 50, 125, 0][color.relative_rank(square.rank)],
             Knight => 300 + 15 * square.centrality(),
-            Bishop => {
-                bishops[side] += 1;
-                300 + 9 * mobility() + if bishops[side] == 2 { 55 } else { 0 }
-            }
+            Bishop => 300 + 9 * mobility(),
             Rook => 510 + 7 * mobility(),
             Queen => {
                 let enemy = color.other();
