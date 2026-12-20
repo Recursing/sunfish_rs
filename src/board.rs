@@ -207,7 +207,7 @@ impl Board {
         }
     }
 
-    pub(crate) fn candidates(&self, stop_after_legal: bool) -> Vec<Move> {
+    pub(crate) fn candidates(&self) -> Vec<Move> {
         let mut moves = Vec::with_capacity(40);
         for (from, color, piece) in self.pieces() {
             if color != self.turn {
@@ -222,10 +222,6 @@ impl Board {
                 if piece == King {
                     self.castles(from, &mut moves);
                 }
-            }
-            // To rule out stalemate, one legal move is enough.
-            if stop_after_legal && moves.iter().any(|&next| self.after(next).is_some()) {
-                break;
             }
         }
         moves
@@ -292,7 +288,7 @@ impl Board {
     }
 
     pub fn legal_moves(&self) -> impl Iterator<Item = (Move, Self)> {
-        self.candidates(false)
+        self.candidates()
             .into_iter()
             .filter_map(|next| Some((next, self.after(next)?)))
     }

@@ -27,6 +27,8 @@ Use `position startpos` or `position fen` with all six FEN fields, then optional
 `moves` and a list of moves. Include the history to detect repetitions.
 Search is synchronous. Use a fixed depth, a move time in milliseconds or the
 players' clocks and increments. Pondering and asynchronous stop are unsupported.
+With five seconds or less on its clock, Sunfish budgets at most 100 ms per
+move. An explicit `movetime` overrides the clock.
 
 ## How to read the engine
 
@@ -52,9 +54,12 @@ Sunfish tests the first step and the full castling move with `after`.
 
 [Evaluation](src/eval.rs) adds up each side's material and positional bonuses.
 Pawns earn more as they advance. Knights and queens like the center. Bishops
-and rooks earn points for each square returned by `targets`. While both sides
-have a queen, kings prefer shelter near a corner on their own back rank.
-Once either side loses its last queen, kings prefer the center.
+and rooks earn points for each square returned by `targets`.
+
+A king earns 18 points for each file or rank closer to the center. Each
+opposing knight, bishop, rook or queen earns 8 points for the same change.
+Moving one file inward costs 14 points against four pieces and gains 10
+against one. As pieces come off the board, the king can help its pawns.
 
 A pawn is worth 100 points. The side to move gets 15 points for having the
 first chance to act. The weights are rounded estimates fitted to Stockfish
@@ -81,6 +86,10 @@ skips quiet moves when even a gain of nearly a pawn per remaining ply would
 leave the position worse than an alternative. The first legal move, checks
 and escapes from check are exempt.
 
+With three plies or fewer left, a [check extension](https://chessprogramming.org/Check_Extensions)
+lets the engine search an escape without spending a ply. This gives it a
+chance to see the next threat, such as a rook moving to deliver mate.
+
 At the depth limit, [quiescence search](https://chessprogramming.org/Quiescence_Search)
 follows captures and promotions to see how an exchange ends. With
 [delta pruning](https://chessprogramming.org/Delta_Pruning), it skips captures
@@ -89,8 +98,8 @@ a rook-sized deficit. In check, it considers every legal escape.
 
 [Late move reductions](https://chessprogramming.org/Late_Move_Reductions)
 give quiet moves near the end of the list a shorter search. A move that looks
-promising gets a second search at full depth. This saves time at the risk of
-missing a quiet tactic.
+promising gets a second search at full depth. This saves time at the cost of
+occasionally missing a quiet tactic.
 
 [Notation](src/notation.rs) reads FEN positions and writes moves like `e2e4`.
 [UCI](src/uci.rs) reconstructs the game, budgets time and prints the chosen move.

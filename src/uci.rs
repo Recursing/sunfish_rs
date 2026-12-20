@@ -40,7 +40,10 @@ pub(crate) fn limits(words: &[&str], color: Color) -> (Duration, i32) {
         time
     } else if let Some(left) = value(clock) {
         // Keep 50 ms for delivery and never spend more than half of the rest.
-        let target = left / 25 + value(increment).unwrap_or(0) / 2;
+        let mut target = left / 25 + value(increment).unwrap_or(0) / 2;
+        if left <= 5_000 {
+            target = target.min(100);
+        }
         target.min(left.saturating_sub(50) / 2)
     } else if value("depth").is_some() {
         return (Duration::MAX, depth);

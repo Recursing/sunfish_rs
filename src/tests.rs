@@ -291,6 +291,22 @@ fn a_lone_king_prefers_the_center_even_against_a_queen() {
 }
 
 #[test]
+fn a_check_evasion_must_survive_the_reply() {
+    // After 25...Qg3+ both king moves allow mate, including 26.Kxh5 Rh2#.
+    let board = Board::from_fen("6k1/pQp2pp1/2N5/2P3Kp/5P2/P2P2q1/1P2r3/R4R2 w - - 2 26").unwrap();
+    let (_, score) = search(&board, &[], Duration::MAX, 1).unwrap();
+    assert!(score < -MATE_THRESHOLD);
+}
+
+#[test]
+fn defend_the_second_rank_instead_of_grabbing_the_bishop() {
+    // https://lichess.org/4ol5tVAL#40. 21.Qxb7 allows 21...Re2+ and forced mate.
+    let board = Board::from_fen("6k1/pbp2ppp/2N5/1QP5/5P1q/P2Pr3/1P4KP/R4R2 w - - 0 21").unwrap();
+    let (best, _) = search(&board, &[], Duration::MAX, 9).unwrap();
+    assert_eq!(best.to_string(), "f1f2");
+}
+
+#[test]
 fn checkmate_precedes_a_fifty_move_draw() {
     let board = Board::from_fen("7k/8/5KQ1/8/8/8/8/8 w - - 99 50").unwrap();
     let (best, score) = search(&board, &[], Duration::MAX, 1).unwrap();
@@ -314,6 +330,20 @@ fn terminal_positions_have_no_move() {
 
 #[test]
 fn clocks_use_the_side_to_move_and_respect_short_deadlines() {
+    let blitz = [
+        "wtime", "5000", "btime", "5001", "winc", "1000", "binc", "1000",
+    ];
+    assert_eq!(limits(&blitz, Color::White).0, Duration::from_millis(100));
+    assert_eq!(limits(&blitz, Color::Black).0, Duration::from_millis(700));
+    let scramble = ["wtime", "5000", "btime", "4999", "binc", "3000"];
+    assert_eq!(
+        limits(&scramble, Color::Black).0,
+        Duration::from_millis(100)
+    );
+    assert_eq!(
+        limits(&["wtime", "1000"], Color::White).0,
+        Duration::from_millis(40)
+    );
     let clocks = ["wtime", "200", "btime", "20", "winc", "100", "binc", "1000"];
     assert_eq!(limits(&clocks, Color::White).0, Duration::from_millis(58));
     assert_eq!(limits(&clocks, Color::Black).0, Duration::ZERO);

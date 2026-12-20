@@ -77,7 +77,7 @@ impl Search {
     fn negamax(
         &mut self,
         board: &Board,
-        depth: i32,
+        mut depth: i32,
         ply: i32,
         mut alpha: i32,
         beta: i32,
@@ -87,6 +87,10 @@ impl Search {
             return None;
         }
         let checked = board.in_check(board.turn);
+        // Near the horizon, don't spend a ply on escaping check.
+        if checked && depth <= 3 {
+            depth += 1;
+        }
         let mut gap = None;
         if depth <= 0 && !checked {
             // In quiescence we may keep our static score instead of capturing.
@@ -98,7 +102,7 @@ impl Search {
             }
             gap = Some(alpha - score);
         }
-        let candidates = board.candidates(alpha >= beta);
+        let candidates = board.candidates();
         if !candidates.iter().any(|&next| board.after(next).is_some()) {
             return Some(if checked { -MATE + ply } else { 0 });
         }
@@ -112,8 +116,7 @@ impl Search {
         // A collision can only change the order. The hinted move still has to be legal.
         let slot = (depth > 0).then(|| {
             let mut key = DefaultHasher::new();
-            board.squares.hash(&mut key);
-            board.turn.hash(&mut key);
+            (&board.squares, board.turn).hash(&mut key);
             key.finish() as usize % self.hints.len()
         });
         let preferred = slot.and_then(|index| self.hints[index]);
