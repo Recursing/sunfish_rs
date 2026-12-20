@@ -63,14 +63,12 @@ impl Board {
                     Black
                 };
                 *squares[rank].get_mut(file)? = Some((color, piece));
-                if piece == King {
-                    let square = Square {
-                        file: file as i8,
-                        rank: rank as i8,
-                    };
-                    if kings[color as usize].replace(square).is_some() {
-                        return None;
-                    }
+                let square = Square {
+                    file: file as i8,
+                    rank: rank as i8,
+                };
+                if piece == King && kings[color as usize].replace(square).is_some() {
+                    return None;
                 }
                 file += 1;
             }
@@ -88,7 +86,7 @@ impl Board {
                     'k' => (Black, 1),
                     _ => return None,
                 };
-                let home = squares[color.relative_rank(0) as usize];
+                let home = squares[color.relative_rank(0)];
                 if home[4] != Some((color, King)) || home[7 * side] != Some((color, Rook)) {
                     return None;
                 }
@@ -102,8 +100,7 @@ impl Board {
                 let rank = (rank - b'1') as i8;
                 if turn.relative_rank(rank) != 5
                     || squares[rank as usize][file as usize].is_some()
-                    || squares[turn.relative_rank(4) as usize][file as usize]
-                        != Some((turn.other(), Pawn))
+                    || squares[turn.relative_rank(4)][file as usize] != Some((turn.other(), Pawn))
                 {
                     return None;
                 }

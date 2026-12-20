@@ -9,18 +9,15 @@ pub enum Color {
 
 impl Color {
     pub fn other(self) -> Self {
-        match self {
-            White => Black,
-            Black => White,
-        }
+        if self == White { Black } else { White }
     }
 
     fn forward(self) -> i8 {
         if self == White { 1 } else { -1 }
     }
 
-    pub(crate) fn relative_rank(self, rank: i8) -> i8 {
-        if self == White { rank } else { 7 - rank }
+    pub(crate) fn relative_rank(self, rank: i8) -> usize {
+        (if self == White { rank } else { 7 - rank }) as usize
     }
 }
 
@@ -81,7 +78,7 @@ impl Move {
 pub struct Board {
     pub(crate) squares: [[Option<(Color, Piece)>; 8]; 8],
     pub(crate) turn: Color,
-    pub(crate) kings: [Square; 2],
+    pub(crate) kings: [Square; 2], // White's square, then Black's.
     pub(crate) castling: [[bool; 2]; 2], // Each color, then queenside and kingside.
     pub(crate) en_passant: Option<Square>,
     pub(crate) halfmoves: u16,
@@ -119,17 +116,17 @@ impl Board {
     }
 
     pub(crate) fn pieces(&self) -> impl Iterator<Item = (Square, Color, Piece)> {
-        (0..8).flat_map(move |rank| {
-            (0..8).filter_map(move |file| {
-                let square = Square { file, rank };
-                let (color, piece) = self.at(square)?;
-                Some((square, color, piece))
+        self.squares.iter().zip(0..).flat_map(|(row, rank)| {
+            row.iter().zip(0..).filter_map(move |(&entry, file)| {
+                let (color, piece) = entry?;
+                Some((Square { file, rank }, color, piece))
             })
         })
     }
 
     // Look outwards from the king. Only the first piece on each ray can attack.
-    fn attacked(&self, square: Square, defender: Color) -> bool {
+    pub fn in_check(&self, defender: Color) -> bool {
+        let square = self.kings[defender as usize];
         let enemy = defender.other();
         for jump in JUMPS {
             if square.step(jump).and_then(|to| self.at(to)) == Some((enemy, Knight)) {
@@ -160,10 +157,6 @@ impl Board {
             }
         }
         false
-    }
-
-    pub fn in_check(&self, color: Color) -> bool {
-        self.attacked(self.kings[color as usize], color)
     }
 
     // Shared by move generation and the mobility bonus in evaluation.
@@ -232,7 +225,7 @@ impl Board {
     }
 
     fn castles(&self, king: Square, moves: &mut Vec<Move>) {
-        // The usual king-safety test after the move covers the destination.
+        // Check the start and the first step here. The usual move test covers the destination.
         for (side, direction) in [(0, -1), (1, 1)] {
             if !self.castling[self.turn as usize][side] {
                 continue;
@@ -244,14 +237,14 @@ impl Board {
                 && self.at(to).is_none()
                 && (side == 1 || self.at(Square { file: 1, rank }).is_none())
                 && !self.in_check(self.turn)
-                && !self.attacked(through, self.turn)
+                && self.after(Move::new(king, through)).is_some()
             {
                 moves.push(Move::new(king, to));
             }
         }
     }
 
-    pub(crate) fn candidates(&self) -> Vec<Move> {
+    pub(crate) fn candidates(&self, stop_after_legal: bool) -> Vec<Move> {
         let mut moves = Vec::with_capacity(40);
         for (from, color, piece) in self.pieces() {
             if color != self.turn {
@@ -264,6 +257,10 @@ impl Board {
                 if piece == King {
                     self.castles(from, &mut moves);
                 }
+            }
+            // To rule out stalemate, one legal move is enough.
+            if stop_after_legal && moves.iter().any(|&next| self.after(next).is_some()) {
+                break;
             }
         }
         moves
@@ -330,7 +327,7 @@ impl Board {
     }
 
     pub fn legal_moves(&self) -> impl Iterator<Item = (Move, Self)> {
-        self.candidates()
+        self.candidates(false)
             .into_iter()
             .filter_map(|next| Some((next, self.after(next)?)))
     }

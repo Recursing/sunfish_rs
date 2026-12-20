@@ -27,9 +27,9 @@ pub(crate) fn position(words: &[&str]) -> Option<(Board, Vec<Board>)> {
 
 pub(crate) fn limits(words: &[&str], color: Color) -> (Duration, i32) {
     let value = |name| {
-        let mut args = words.iter().copied();
-        args.find(|word| *word == name)?;
-        args.next()?.parse::<u64>().ok()
+        words.windows(2).find(|pair| pair[0] == name)?[1]
+            .parse::<u64>()
+            .ok()
     };
     let depth = value("depth").unwrap_or(64).clamp(1, 64) as i32;
     let (clock, increment) = match color {

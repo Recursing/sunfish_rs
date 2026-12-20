@@ -101,16 +101,18 @@ impl Search {
             return None;
         }
         let in_check = board.in_check(board.turn);
-        // Quiescence search can stop at the current score, unless we're in check.
-        let tactical_only = depth <= 0 && !in_check;
-        if tactical_only {
-            alpha = alpha.max(evaluate(board));
-            // Even a stalemate would suffice. Otherwise check for it below.
+        // In quiescence we can stop at the current score, unless we're in check.
+        let mut gap = None;
+        if depth <= 0 && !in_check {
+            let score = evaluate(board);
+            alpha = alpha.max(score);
+            // Even a stalemate would suffice. Otherwise check for one below.
             if alpha >= beta && beta <= 0 {
                 return Some(beta);
             }
+            gap = Some(alpha - score);
         }
-        let candidates = board.candidates();
+        let candidates = board.candidates(alpha >= beta);
         if !candidates.iter().any(|&next| board.after(next).is_some()) {
             return Some(if in_check { -MATE + ply } else { 0 });
         }
@@ -122,18 +124,23 @@ impl Search {
             return Some(alpha);
         }
 
+        // Near the horizon a quiet move is unlikely to gain a pawn per ply.
+        let skip_quiet =
+            !in_check && (1..=3).contains(&depth) && evaluate(board) + 90 * depth <= alpha;
         // The short tactical search rarely revisits a position.
         let slot = (depth > 0).then(|| self.slot(board));
         let preferred = slot.and_then(|index| self.hints[index]);
-        let moves = self.order(board, candidates, preferred, tactical_only);
+        let moves = self.order(board, candidates, preferred, gap);
         let legal = moves.filter_map(|(next, quiet)| Some((next, board.after(next)?, quiet)));
         let mut best_move = None;
         self.history.push(*board);
         for (index, (next, child, quiet)) in legal.enumerate() {
-            // Give late quiet moves a quick trial. If one might improve our
-            // result, search it again at full depth before accepting it.
-            let late_quiet = index >= 3 && quiet && !in_check;
-            if depth >= 2 && late_quiet && !child.in_check(child.turn) {
+            let reduce = depth >= 2 && index >= 3 && !in_check;
+            if index > 0 && quiet && (skip_quiet || reduce) && !child.in_check(child.turn) {
+                if skip_quiet {
+                    continue;
+                }
+                // Give late moves a shorter trial. Search promising ones again at full depth.
                 let reduction = if index >= 8 && depth >= 4 { 2 } else { 1 };
                 let trial_depth = depth - 1 - reduction;
                 let trial = -self.negamax(&child, trial_depth, ply + 1, -alpha - 1, -alpha)?;
@@ -170,7 +177,7 @@ impl Search {
         board: &Board,
         candidates: Vec<Move>,
         preferred: Option<Move>,
-        tactical_only: bool,
+        gap: Option<i32>,
     ) -> impl Iterator<Item = (Move, bool)> + use<> {
         let mut moves = Vec::with_capacity(candidates.len());
         for next in candidates {
@@ -180,7 +187,12 @@ impl Search {
                 victim = Some(Piece::Pawn);
             }
             let quiet = victim.is_none() && next.promotion.is_none();
-            if tactical_only && quiet {
+            // In quiescence, can the capture close the gap? Allow for positional gains.
+            const GAIN: [i32; 6] = [180, 450, 450, 630, 1130, MATE];
+            if let Some(needed) = gap
+                && next.promotion.is_none()
+                && victim.is_none_or(|piece| GAIN[piece as usize] < needed)
+            {
                 continue;
             }
             // Prefer the last iteration's move, promotions, then valuable

@@ -282,6 +282,23 @@ fn avoid_stalemate_when_winning() {
 }
 
 #[test]
+fn a_lone_king_prefers_the_center_even_against_a_queen() {
+    // https://lichess.org/4cjfZNOM#157. In a replay White let Black stay
+    // in the center until Black could claim a fifty-move draw.
+    let edge = Board::from_fen("5Q2/8/8/8/8/8/4K3/2k5 b - - 0 79").unwrap();
+    let center = Board::from_fen("5Q2/8/8/8/3k4/8/4K3/8 b - - 0 79").unwrap();
+    assert!(crate::eval::evaluate(&center) > crate::eval::evaluate(&edge));
+}
+
+#[test]
+fn checkmate_precedes_a_fifty_move_draw() {
+    let board = Board::from_fen("7k/8/5KQ1/8/8/8/8/8 w - - 99 50").unwrap();
+    let (best, score) = search(&board, &[], Duration::MAX, 1).unwrap();
+    assert_eq!(best.to_string(), "g6g7");
+    assert!(score > MATE_THRESHOLD);
+}
+
+#[test]
 fn terminal_positions_have_no_move() {
     for fen in [
         "7k/6Q1/6K1/8/8/8/8/8 b - - 0 1",
