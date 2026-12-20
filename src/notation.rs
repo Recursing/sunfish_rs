@@ -64,14 +64,13 @@ impl Board {
                 };
                 *squares[rank].get_mut(file)? = Some((color, piece));
                 if piece == King {
-                    let king = &mut kings[color as usize];
-                    if king.is_some() {
-                        return None;
-                    }
-                    *king = Some(Square {
+                    let square = Square {
                         file: file as i8,
                         rank: rank as i8,
-                    });
+                    };
+                    if kings[color as usize].replace(square).is_some() {
+                        return None;
+                    }
                 }
                 file += 1;
             }

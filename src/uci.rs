@@ -15,12 +15,11 @@ pub(crate) fn position(words: &[&str]) -> Option<(Board, Vec<Board>)> {
     let mut history = Vec::new();
     if !tail.is_empty() {
         for text in tail.strip_prefix(&["moves"])? {
-            let next = board
-                .candidates()
-                .into_iter()
-                .find(|next| next.to_string() == *text)?;
+            let (_, child) = board
+                .legal_moves()
+                .find(|(next, _)| next.to_string() == *text)?;
             history.push(board);
-            board = board.after(next)?;
+            board = child;
         }
     }
     Some((board, history))

@@ -302,14 +302,11 @@ impl Board {
         }
         // Moving a rook or capturing it on its home square loses that right.
         for square in [from, to] {
-            let rights = match square.rank {
-                0 => &mut child.castling[White as usize],
-                7 => &mut child.castling[Black as usize],
-                _ => continue,
-            };
-            match square.file {
-                0 => rights[0] = false,
-                7 => rights[1] = false,
+            match (square.file, square.rank) {
+                (0, 0) => child.castling[White as usize][0] = false,
+                (7, 0) => child.castling[White as usize][1] = false,
+                (0, 7) => child.castling[Black as usize][0] = false,
+                (7, 7) => child.castling[Black as usize][1] = false,
                 _ => {}
             }
         }

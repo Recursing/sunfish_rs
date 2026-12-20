@@ -8,6 +8,7 @@ const MATE: i32 = 30_000;
 pub(crate) const MATE_THRESHOLD: i32 = MATE - 256;
 
 struct Search {
+    best: (Move, i32),
     hints: Vec<Option<Move>>,
     cutoffs: [[u32; 64]; 64],
     history: Vec<Board>,
@@ -16,8 +17,8 @@ struct Search {
     nodes: u64,
 }
 
-/// Try successively deeper searches. If time runs out, keep the last complete
-/// answer, or a legal fallback if even one ply was too expensive.
+/// Search one ply deeper on each pass. A root move can replace the previous
+/// answer as soon as its own search finishes, even if the whole pass times out.
 /// History contains the positions before this one, oldest first.
 pub fn search(
     board: &Board,
@@ -30,8 +31,8 @@ pub fn search(
         return None;
     }
     let (fallback, _) = board.legal_moves().next()?;
-    let mut best = (fallback, evaluate(board));
     let mut search = Search {
+        best: (fallback, evaluate(board)),
         hints: vec![None; 1 << 16],
         cutoffs: [[0; 64]; 64],
         history: history.to_vec(),
@@ -39,18 +40,13 @@ pub fn search(
         time,
         nodes: 0,
     };
-    let root = search.slot(board);
     for depth in 1..=max_depth {
-        let Some(score) = search.negamax(board, depth, 0, -MATE, MATE) else {
-            break;
-        };
-        // The root searches the full window, so a completed pass always sets its hint.
-        best = (search.hints[root]?, score);
-        if score.abs() > MATE_THRESHOLD {
+        let score = search.negamax(board, depth, 0, -MATE, MATE);
+        if score.is_none_or(|value| value.abs() > MATE_THRESHOLD) {
             break;
         }
     }
-    Some(best)
+    Some(search.best)
 }
 
 fn drawn(board: &Board, history: &[Board]) -> bool {
@@ -105,6 +101,15 @@ impl Search {
             return None;
         }
         let in_check = board.in_check(board.turn);
+        // Quiescence search can stop at the current score, unless we're in check.
+        let tactical_only = depth <= 0 && !in_check;
+        if tactical_only {
+            alpha = alpha.max(evaluate(board));
+            // Even a stalemate would suffice. Otherwise check for it below.
+            if alpha >= beta && beta <= 0 {
+                return Some(beta);
+            }
+        }
         let candidates = board.candidates();
         if !candidates.iter().any(|&next| board.after(next).is_some()) {
             return Some(if in_check { -MATE + ply } else { 0 });
@@ -113,46 +118,44 @@ impl Search {
             return Some(0);
         }
 
-        // At the horizon, settle exchanges and promotions. In check we must
-        // consider every escape, even a quiet one.
-        let tactical_only = depth <= 0 && !in_check;
-        if tactical_only {
-            alpha = alpha.max(evaluate(board));
-            if alpha >= beta {
-                return Some(alpha);
-            }
+        if alpha >= beta {
+            return Some(alpha);
         }
 
         // The short tactical search rarely revisits a position.
         let slot = (depth > 0).then(|| self.slot(board));
         let preferred = slot.and_then(|index| self.hints[index]);
         let moves = self.order(board, candidates, preferred, tactical_only);
-        let legal = moves
-            .into_iter()
-            .filter_map(|(next, quiet)| Some((next, board.after(next)?, quiet)));
+        let legal = moves.filter_map(|(next, quiet)| Some((next, board.after(next)?, quiet)));
         let mut best_move = None;
         self.history.push(*board);
         for (index, (next, child, quiet)) in legal.enumerate() {
             // Give late quiet moves a quick trial. If one might improve our
             // result, search it again at full depth before accepting it.
-            let late_quiet = index >= 4 && quiet && !in_check;
-            if depth >= 3 && late_quiet && !child.in_check(child.turn) {
-                let trial = -self.negamax(&child, depth - 2, ply + 1, -alpha - 1, -alpha)?;
+            let late_quiet = index >= 3 && quiet && !in_check;
+            if depth >= 2 && late_quiet && !child.in_check(child.turn) {
+                let reduction = if index >= 8 && depth >= 4 { 2 } else { 1 };
+                let trial_depth = depth - 1 - reduction;
+                let trial = -self.negamax(&child, trial_depth, ply + 1, -alpha - 1, -alpha)?;
                 if trial <= alpha {
                     continue;
                 }
             }
             let score = -self.negamax(&child, depth - 1, ply + 1, -beta, -alpha)?;
-            if score > alpha {
-                alpha = score;
-                best_move = Some(next);
-                if alpha >= beta {
-                    if quiet && depth > 0 {
-                        // Give more credit to moves that saved deeper searches.
-                        self.cutoffs[next.from.index()][next.to.index()] += (depth * depth) as u32;
-                    }
-                    break;
+            if score <= alpha {
+                continue;
+            }
+            alpha = score;
+            best_move = Some(next);
+            if ply == 0 {
+                self.best = (next, score);
+            }
+            if alpha >= beta {
+                if quiet && depth > 0 {
+                    // Give more credit to moves that saved deeper searches.
+                    self.cutoffs[next.from.index()][next.to.index()] += (depth * depth) as u32;
                 }
+                break;
             }
         }
         self.history.pop();
@@ -168,7 +171,7 @@ impl Search {
         candidates: Vec<Move>,
         preferred: Option<Move>,
         tactical_only: bool,
-    ) -> Vec<(Move, bool)> {
+    ) -> impl Iterator<Item = (Move, bool)> + use<> {
         let mut moves = Vec::with_capacity(candidates.len());
         for next in candidates {
             let (_, attacker) = board.at(next.from).unwrap();
@@ -189,9 +192,6 @@ impl Search {
             moves.push((Reverse(priority), next, quiet));
         }
         moves.sort_unstable_by_key(|&(priority, _, _)| priority);
-        moves
-            .into_iter()
-            .map(|(_, next, quiet)| (next, quiet))
-            .collect()
+        moves.into_iter().map(|(_, next, quiet)| (next, quiet))
     }
 }
